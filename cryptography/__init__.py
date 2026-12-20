@@ -1,0 +1,1 @@
+"""Educational cryptographic primitive demonstrations."""
