@@ -1,9 +1,14 @@
 from datetime import datetime, timedelta, timezone
+import math
 from threading import Event, Lock, Thread, current_thread
 
+import pytest
+
+import TokenLab.simulation.mock_database as mock_database
 from TokenLab.simulation.mock_database import (
     MockTokenDatabase,
     RedemptionStatus,
+    SIMULATOR_TOKEN_PREFIX,
     create_synthetic_records,
 )
 from TokenLab.simulation.rate_limiter import RateLimiter
@@ -16,6 +21,8 @@ def test_synthetic_records_are_inserted_and_redeem_once() -> None:
     tokens = create_synthetic_records(database, count=1, now=now)
 
     assert len(tokens) == 1
+    assert tokens[0].startswith(SIMULATOR_TOKEN_PREFIX)
+    assert "SYNTH" in tokens[0]
     assert database.redeem(tokens[0], now) is RedemptionStatus.REDEEMED
     assert database.redeem(tokens[0], now) is RedemptionStatus.ALREADY_REDEEMED
     assert database.redeem("not-a-record", now) is RedemptionStatus.INVALID
@@ -29,6 +36,57 @@ def test_expired_records_cannot_be_redeemed() -> None:
     assert database.redeem("SYNTHETIC", now + timedelta(seconds=1)) is (
         RedemptionStatus.EXPIRED
     )
+
+
+def test_redemption_checks_current_time_after_waiting_for_database_lock(
+    monkeypatch,
+) -> None:
+    issued_at = datetime(2030, 1, 1, tzinfo=timezone.utc)
+    expires_at = issued_at + timedelta(seconds=1)
+    database = MockTokenDatabase()
+    database.add_record("SYNTHETIC", expires_at, issued_at)
+    current_time = [issued_at + timedelta(milliseconds=500)]
+    original_utc_now = mock_database._utc_now
+
+    def controlled_utc_now(value: datetime | None = None) -> datetime:
+        if value is not None:
+            return original_utc_now(value)
+        return current_time[0]
+
+    monkeypatch.setattr(mock_database, "_utc_now", controlled_utc_now)
+
+    class ContentionLock:
+        def __init__(self) -> None:
+            self.lock = Lock()
+            self.waiting_redemption = Event()
+
+        def __enter__(self):
+            if current_thread().name == "expiry-boundary-redemption":
+                self.waiting_redemption.set()
+            self.lock.acquire()
+            return self
+
+        def __exit__(self, exc_type, exc_value, traceback) -> None:
+            self.lock.release()
+
+    contention_lock = ContentionLock()
+    database._lock = contention_lock
+    contention_lock.lock.acquire()
+    results: list[RedemptionStatus] = []
+    worker = Thread(
+        target=lambda: results.append(database.redeem("SYNTHETIC")),
+        name="expiry-boundary-redemption",
+    )
+    worker.start()
+    try:
+        assert contention_lock.waiting_redemption.wait(timeout=5)
+        current_time[0] = expires_at
+    finally:
+        contention_lock.lock.release()
+    worker.join(timeout=5)
+
+    assert not worker.is_alive()
+    assert results == [RedemptionStatus.EXPIRED]
 
 
 def test_simultaneous_redemption_attempts_allow_only_one_success() -> None:
@@ -169,6 +227,45 @@ def test_sliding_window_rate_limit_resets_at_window_boundary() -> None:
     assert not limiter.allow("client")
     clock_value[0] = 10.0
     assert limiter.allow("client")
+
+
+@pytest.mark.parametrize("max_requests", [0, -1])
+def test_rate_limiter_rejects_non_positive_request_limits(max_requests) -> None:
+    import pytest
+
+    with pytest.raises(ValueError, match="max_requests must be positive"):
+        RateLimiter(max_requests, 10.0)
+
+
+@pytest.mark.parametrize("max_requests", [True, False, 1.5, "2"])
+def test_rate_limiter_rejects_non_integer_request_limits(max_requests) -> None:
+    import pytest
+
+    with pytest.raises(TypeError, match="max_requests must be an integer"):
+        RateLimiter(max_requests, 10.0)
+
+
+@pytest.mark.parametrize(
+    "window_seconds",
+    [0, -1, 0.0, -0.5, math.nan, math.inf, -math.inf, 10**400],
+)
+def test_rate_limiter_rejects_non_positive_or_non_finite_windows(
+    window_seconds,
+) -> None:
+    expected = (
+        "finite"
+        if isinstance(window_seconds, float) and not math.isfinite(window_seconds)
+        or isinstance(window_seconds, int) and window_seconds > 10**308
+        else "positive"
+    )
+    with pytest.raises(ValueError, match=f"window_seconds must be {expected}"):
+        RateLimiter(1, window_seconds)
+
+
+@pytest.mark.parametrize("window_seconds", [True, False, "10", None])
+def test_rate_limiter_rejects_non_numeric_windows(window_seconds) -> None:
+    with pytest.raises(TypeError, match="window_seconds must be a number"):
+        RateLimiter(1, window_seconds)
 
 
 def test_simulator_reports_replay_and_rate_limit() -> None:

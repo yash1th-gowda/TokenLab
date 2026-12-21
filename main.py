@@ -6,13 +6,17 @@ import secrets
 import uuid
 from collections.abc import Sequence
 from dataclasses import asdict
+from datetime import datetime, timezone
 from pathlib import Path
 
 from TokenLab.analysis.monte_carlo import monte_carlo_max_frequency
 from TokenLab.cryptography.base36 import decode_base36, encode_base36
 from TokenLab.cryptography.csprng import (
+    DEFAULT_ALPHABET,
+    SYNTHETIC_TOKEN_PREFIX,
     generate_insecure_demo_token,
     generate_secure_token,
+    generate_synthetic_token_batch,
 )
 from TokenLab.cryptography.hmac_lab import (
     generate_hmac_sha256,
@@ -26,7 +30,11 @@ from TokenLab.cryptography.uuid_lab import (
 from TokenLab.data.dataset import TokenDataset, load_synthetic_dataset, load_token_dataset
 from TokenLab.logging_config import configure_logging, get_logger
 from TokenLab.reports.charts import export_character_frequency_chart
-from TokenLab.reports.export import export_statistical_csv, record_experiment
+from TokenLab.reports.export import (
+    export_statistical_csv,
+    export_synthetic_token_batch,
+    record_experiment,
+)
 from TokenLab.reports.metadata import ReportMetadata
 from TokenLab.reports.storage import resolve_report_directory
 from TokenLab.reports.terminal import render_statistical_report
@@ -150,6 +158,41 @@ def _show_redemption_demo() -> None:
     print("Rate-limit check:", simulator.redeem("demo-client", synthetic_token).value)
 
 
+def _show_synthetic_batch_generator(report_root: Path) -> None:
+    """Generate and export five marked fictional tokens for offline testing."""
+    batch_size = 5
+    token_length = 14
+    tokens = generate_synthetic_token_batch(
+        count=batch_size,
+        length=token_length,
+        alphabet=DEFAULT_ALPHABET,
+    )
+    metadata: dict[str, object] = {
+        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+        "alphabet": DEFAULT_ALPHABET,
+        "token_length": token_length,
+        "batch_size": batch_size,
+        "generation_method": "Python secrets.choice (system CSPRNG)",
+        "token_prefix": SYNTHETIC_TOKEN_PREFIX,
+        "classification": "SYNTHETIC - NOT A REDEMPTION CODE",
+    }
+    batch_directory = (
+        report_root
+        / "synthetic-token-batches"
+        / f"run-{uuid.uuid4().hex}"
+    )
+    csv_path, json_path = export_synthetic_token_batch(
+        tokens,
+        metadata,
+        batch_directory,
+    )
+    print("SYNTHETIC TOKENS (fictional; not valid redemption codes):")
+    for token in tokens:
+        print(f"  SYNTHETIC: {token}")
+    print(f"Synthetic batch CSV: {csv_path}")
+    print(f"Synthetic batch JSON: {json_path}")
+
+
 def main(
     dataset: TokenDataset | None = None,
     iterations: int = 100_000,
@@ -178,6 +221,10 @@ def main(
             ),
         ),
         "4": ("Offline redemption simulation", _show_redemption_demo),
+        "5": (
+            "Synthetic Batch Generator",
+            lambda: _show_synthetic_batch_generator(report_root),
+        ),
     }
 
     while True:
@@ -188,7 +235,8 @@ def main(
             "2. Cryptographic laboratory\n"
             "3. Export selected-dataset reports\n"
             "4. Offline redemption simulation\n"
-            "5. Exit"
+            "5. Synthetic Batch Generator\n"
+            "6. Exit"
         )
         try:
             choice = input("Select an option: ").strip()
@@ -196,12 +244,12 @@ def main(
             print("\nExiting TokenLab.")
             return
 
-        if choice == "5":
+        if choice == "6":
             print("Exiting TokenLab.")
             return
         action = actions.get(choice)
         if action is None:
-            print("Invalid option. Choose 1-5.")
+            print("Invalid option. Choose 1-6.")
             continue
         print(f"\n{action[0]}")
         try:

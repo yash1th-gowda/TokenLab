@@ -1,8 +1,16 @@
 include data/sample_codes.txt
+include requirements.txt
+prune .venv
+prune venv
 prune reports/generated
+prune reports/synthetic-token-batches
 prune build
 prune dist
 prune .pytest_cache
+prune .mypy_cache
+prune .ruff_cache
 prune __pycache__
 prune *.egg-info
+recursive-exclude reports *.csv *.json *.png *.tmp *.staging-*
 global-exclude *.py[cod] *.pyo *.pyd
+global-exclude .env .env.* *.pem *.key *.secret

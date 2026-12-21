@@ -7,6 +7,8 @@ from enum import Enum
 
 from TokenLab.cryptography.csprng import generate_secure_token
 
+SIMULATOR_TOKEN_PREFIX = "TL-SIM-SYNTH-"
+
 
 class RedemptionStatus(str, Enum):
     """Possible outcomes from an atomic mock-database redemption."""
@@ -64,8 +66,8 @@ class MockTokenDatabase:
         now: datetime | None = None,
     ) -> RedemptionStatus:
         """Validate expiry and mark a token redeemed as one atomic operation."""
-        timestamp = _utc_now(now)
         with self._lock:
+            timestamp = _utc_now(now)
             record = self._records.get(token)
             if record is None:
                 return RedemptionStatus.INVALID
@@ -93,7 +95,7 @@ def create_synthetic_records(
     expiration = issued_at + timedelta(seconds=ttl_seconds)
     tokens: list[str] = []
     for _ in range(count):
-        token = generate_secure_token()
+        token = f"{SIMULATOR_TOKEN_PREFIX}{generate_secure_token()}"
         database.add_record(token, expiration, issued_at)
         tokens.append(token)
     return tokens

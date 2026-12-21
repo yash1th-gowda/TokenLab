@@ -6,6 +6,8 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from TokenLab.data.dataset import dataset_content_digest
+
 NULL_HYPOTHESIS = (
     "Every character is independently and uniformly drawn from the supplied "
     "alphabet; observed sample lengths are fixed."
@@ -32,6 +34,7 @@ class MonteCarloResult:
     confidence_interval: tuple[float, float]
     seed: int
     significance_threshold: float = SIGNIFICANCE_THRESHOLD
+    dataset_id: str | None = None
 
     @property
     def statistically_significant(self) -> bool:
@@ -92,6 +95,7 @@ def monte_carlo_max_frequency(
     The standard error is unavailable when every iteration exceeds the observed
     statistic; the Wilson interval remains available in that boundary case.
     """
+    samples = tuple(samples)
     if not samples or not any(samples):
         raise ValueError("samples must contain at least one character")
     if not alphabet or len(set(alphabet)) != len(alphabet):
@@ -131,4 +135,5 @@ def monte_carlo_max_frequency(
         ),
         confidence_interval=_wilson_interval(exceedances, iterations),
         seed=seed,
+        dataset_id=dataset_content_digest(samples, alphabet),
     )

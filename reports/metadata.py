@@ -21,6 +21,17 @@ class ReportMetadata:
     assumptions: str = NULL_HYPOTHESIS
     limitations: str = ANALYSIS_LIMITATIONS
 
+    def __post_init__(self) -> None:
+        """Ensure simulation results belong to this exact dataset."""
+        if (
+            self.monte_carlo_result is not None
+            and self.monte_carlo_result.dataset_id != self.dataset.dataset_id
+        ):
+            raise ValueError(
+                "Monte Carlo result dataset identity does not match report "
+                "dataset provenance"
+            )
+
     def validate_samples(self, samples: Sequence[str]) -> None:
         """Reject reports whose samples do not match their provenance."""
         if len(samples) != self.dataset.sample_count:

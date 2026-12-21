@@ -1,10 +1,13 @@
+import csv
+import json
+
+from TokenLab.data.dataset import load_token_dataset
 from TokenLab.main import main
 import TokenLab.main as cli
-from TokenLab.data.dataset import load_token_dataset
 
 
 def test_menu_exits_cleanly(monkeypatch, capsys) -> None:
-    monkeypatch.setattr("builtins.input", lambda _: "5")
+    monkeypatch.setattr("builtins.input", lambda _: "6")
 
     main()
 
@@ -12,18 +15,75 @@ def test_menu_exits_cleanly(monkeypatch, capsys) -> None:
 
 
 def test_invalid_menu_option_is_reported(monkeypatch, capsys) -> None:
-    choices = iter(["invalid", "5"])
+    choices = iter(["invalid", "6"])
     monkeypatch.setattr("builtins.input", lambda _: next(choices))
 
     main()
 
-    assert "Invalid option. Choose 1-5." in capsys.readouterr().out
+    assert "Invalid option. Choose 1-6." in capsys.readouterr().out
+
+
+def test_synthetic_batch_menu_generates_and_exports_five_tokens(
+    monkeypatch,
+    capsys,
+    tmp_path,
+) -> None:
+    choices = iter(["5", "5", "6"])
+    monkeypatch.setattr("builtins.input", lambda _: next(choices))
+
+    main(output_directory=tmp_path / "reports")
+
+    output = capsys.readouterr().out
+    assert "Synthetic Batch Generator" in output
+    assert output.count("SYNTHETIC: TL-SYNTH-") == 10
+    assert "not valid redemption codes" in output
+    run_directories = list(
+        (tmp_path / "reports" / "synthetic-token-batches").glob("run-*")
+    )
+    assert len(run_directories) == 2
+    for run_directory in run_directories:
+        with (run_directory / "synthetic_tokens.csv").open(
+            newline="",
+            encoding="utf-8",
+        ) as file:
+            rows = list(csv.DictReader(file))
+        document = json.loads(
+            (run_directory / "synthetic_tokens.json").read_text(encoding="utf-8")
+        )
+        assert len(rows) == 5
+        assert document["tokens"] == [row["token"] for row in rows]
+        assert len(set(document["tokens"])) == 5
+        assert all(token.startswith("TL-SYNTH-") for token in document["tokens"])
+        assert document["classification"] == "SYNTHETIC - NOT A REDEMPTION CODE"
+        metadata = document["metadata"]
+        assert metadata["batch_size"] == 5
+        assert metadata["token_length"] == 14
+        assert metadata["alphabet"] == "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+        assert metadata["generation_method"] == "Python secrets.choice (system CSPRNG)"
+        assert metadata["timestamp_utc"]
+
+
+def test_synthetic_batch_menu_reports_export_errors(
+    monkeypatch,
+    caplog,
+    tmp_path,
+) -> None:
+    def fail_export(*_args, **_kwargs):
+        raise FileExistsError("destination already exists")
+
+    monkeypatch.setattr(cli, "export_synthetic_token_batch", fail_export)
+    choices = iter(["5", "6"])
+    monkeypatch.setattr("builtins.input", lambda _: next(choices))
+
+    main(output_directory=tmp_path / "reports")
+
+    assert "Unable to complete Synthetic Batch Generator" in caplog.text
 
 
 def test_menu_runs_labs_and_exports_to_selected_directory(
     monkeypatch, capsys, tmp_path
 ) -> None:
-    choices = iter(["1", "2", "3", "4", "5"])
+    choices = iter(["1", "2", "3", "4", "6"])
     monkeypatch.setattr("builtins.input", lambda _: next(choices))
 
     main(iterations=100, output_directory=tmp_path / "output")
@@ -45,7 +105,7 @@ def test_cli_uses_only_explicit_local_dataset_and_separates_exports(
 ) -> None:
     dataset_path = tmp_path / "research.txt"
     dataset_path.write_text("AB12\nCD34\n", encoding="utf-8")
-    choices = iter(["1", "3", "5"])
+    choices = iter(["1", "3", "6"])
     monkeypatch.setattr("builtins.input", lambda _: next(choices))
 
     cli.cli(

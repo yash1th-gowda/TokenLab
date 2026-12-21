@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tokenlab"
-version = "1.0.0"
+version = "1.1.0"
 description = "Offline synthetic-token analysis and redemption research toolkit"
 requires-python = ">=3.11"
 dependencies = ["matplotlib>=3.7,<4"]
@@ -13,6 +13,7 @@ dependencies = ["matplotlib>=3.7,<4"]
 test = ["pytest>=7,<9"]
 
 [tool.setuptools]
+include-package-data = false
 packages = [
     "TokenLab",
     "TokenLab.analysis",
@@ -30,11 +31,12 @@ TokenLab = "."
 "TokenLab.reports" = "reports"
 
 [tool.setuptools.package-data]
-TokenLab = ["data/*.txt"]
+"TokenLab.data" = ["sample_codes.txt"]
 
 [tool.setuptools.exclude-package-data]
 TokenLab = [
     "reports/generated/*",
+    "reports/synthetic-token-batches/*",
     "**/__pycache__/*",
     "**/*.py[cod]",
     "**/.pytest_cache/*",

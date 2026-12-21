@@ -1,5 +1,6 @@
 """Thread-safe in-memory sliding-window rate limiter for demonstrations."""
 
+import math
 import threading
 import time
 from collections import deque
@@ -15,8 +16,20 @@ class RateLimiter:
         window_seconds: float,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
+        if isinstance(max_requests, bool) or not isinstance(max_requests, int):
+            raise TypeError("max_requests must be an integer")
         if max_requests < 1:
             raise ValueError("max_requests must be positive")
+        if isinstance(window_seconds, bool) or not isinstance(
+            window_seconds, (int, float)
+        ):
+            raise TypeError("window_seconds must be a number")
+        try:
+            finite_window = math.isfinite(window_seconds)
+        except OverflowError as error:
+            raise ValueError("window_seconds must be finite") from error
+        if not finite_window:
+            raise ValueError("window_seconds must be finite")
         if window_seconds <= 0:
             raise ValueError("window_seconds must be positive")
         self._max_requests = max_requests

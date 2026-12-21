@@ -12,6 +12,8 @@ from TokenLab.analysis.monte_carlo import (
 )
 from TokenLab.analysis.ngrams import repeated_ngrams
 from TokenLab.analysis.positional_analysis import positional_entropy
+from TokenLab.data.dataset import TokenDataset
+from TokenLab.reports.metadata import ReportMetadata
 
 
 def test_character_and_positional_frequency() -> None:
@@ -48,6 +50,9 @@ def test_monte_carlo_is_reproducible_and_uses_add_one_correction() -> None:
     second = monte_carlo_max_frequency(["AAB", "ABB"], "AB", 20, seed=7)
 
     assert first == second
+    assert first.dataset_id == TokenDataset(
+        ("AAB", "ABB"), "test", "AB"
+    ).content_digest
     assert first.p_value == pytest.approx((first.exceedances + 1) / 21)
     assert first.confidence_interval[0] <= first.empirical_exceedance_rate
     assert first.empirical_exceedance_rate <= first.confidence_interval[1]
@@ -113,6 +118,32 @@ def test_monte_carlo_reports_significance_when_interval_is_below_threshold() -> 
     )
 
     assert "Nominally statistically significant" in result.evidence_summary
+
+
+def test_report_metadata_rejects_monte_carlo_result_for_other_dataset() -> None:
+    analyzed_samples = ["AAB", "ABB"]
+    analyzed = monte_carlo_max_frequency(analyzed_samples, "AB", 10, seed=5)
+    unrelated = TokenDataset(("AAA", "BBB"), "other dataset", "AB")
+
+    with pytest.raises(ValueError, match="dataset identity"):
+        ReportMetadata(unrelated.provenance, analyzed)
+
+
+def test_report_metadata_rejects_unbound_monte_carlo_result() -> None:
+    dataset = TokenDataset(("AAB", "ABB"), "test", "AB")
+    result = MonteCarloResult(
+        observed_max_frequency=4,
+        exceedances=1,
+        iterations=10,
+        empirical_exceedance_rate=0.1,
+        p_value=2 / 11,
+        standard_error=0.1,
+        confidence_interval=(0.02, 0.4),
+        seed=3,
+    )
+
+    with pytest.raises(ValueError, match="dataset identity"):
+        ReportMetadata(dataset.provenance, result)
 
 
 @pytest.mark.parametrize(

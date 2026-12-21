@@ -116,7 +116,11 @@ def render_experiment_report(
     results: dict[str, object],
     metadata: ReportMetadata,
 ) -> str:
-    """Render experiment metadata and results for terminal display."""
+    """Render experiment metadata and results for terminal display.
+
+    This public helper is retained for consumers building custom offline
+    experiments; the current CLI uses the statistical report renderer.
+    """
     dataset = metadata.dataset
     return (
         f"Experiment: {experiment}\n"

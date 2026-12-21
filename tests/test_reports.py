@@ -9,7 +9,11 @@ from PIL import Image
 from TokenLab.analysis.monte_carlo import MonteCarloResult, monte_carlo_max_frequency
 from TokenLab.data.dataset import TokenDataset
 from TokenLab.reports.charts import export_character_frequency_chart
-from TokenLab.reports.export import export_statistical_csv, record_experiment
+from TokenLab.reports.export import (
+    export_statistical_csv,
+    export_synthetic_token_batch,
+    record_experiment,
+)
 from TokenLab.reports.metadata import ReportMetadata
 from TokenLab.reports.storage import resolve_report_directory
 from TokenLab.reports.terminal import render_statistical_report
@@ -233,6 +237,216 @@ def test_direct_report_writers_allow_explicit_overwrite(tmp_path) -> None:
     assert stored["experiment"] == "test"
     assert stored["metadata"]["monte_carlo"]["status"] == "not_run"
     assert destinations[2].read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+
+
+def test_synthetic_batch_exports_csv_and_json_without_overwriting(tmp_path) -> None:
+    from TokenLab.cryptography.csprng import generate_synthetic_token_batch
+
+    tokens = generate_synthetic_token_batch(count=5, length=8, alphabet="ABCD")
+    metadata: dict[str, object] = {
+        "timestamp_utc": "2030-01-01T00:00:00+00:00",
+        "alphabet": "ABCD",
+        "token_length": 8,
+        "batch_size": 5,
+        "generation_method": "Python secrets.choice (system CSPRNG)",
+        "token_prefix": "TL-SYNTH-",
+        "classification": "SYNTHETIC - NOT A REDEMPTION CODE",
+    }
+    output_directory = tmp_path / "batch"
+
+    csv_path, json_path = export_synthetic_token_batch(
+        tokens,
+        metadata,
+        output_directory,
+    )
+
+    with csv_path.open(newline="", encoding="utf-8") as file:
+        rows = list(csv.DictReader(file))
+    assert [row["token"] for row in rows] == list(tokens)
+    assert all(row["classification"] == metadata["classification"] for row in rows)
+    stored = json.loads(json_path.read_text(encoding="utf-8"))
+    assert stored["tokens"] == list(tokens)
+    assert stored["metadata"] == metadata
+    assert stored["classification"] == metadata["classification"]
+    csv_metadata = json.loads(rows[0]["metadata_json"])
+    assert csv_metadata == stored["metadata"]
+    assert all(
+        row["timestamp_utc"] == stored["metadata"]["timestamp_utc"]
+        and row["alphabet"] == stored["metadata"]["alphabet"]
+        and row["token_length"] == str(stored["metadata"]["token_length"])
+        and row["batch_size"] == str(stored["metadata"]["batch_size"])
+        and row["generation_method"] == stored["metadata"]["generation_method"]
+        for row in rows
+    )
+
+    with pytest.raises(FileExistsError):
+        export_synthetic_token_batch(tokens, metadata, output_directory)
+    assert json.loads(json_path.read_text(encoding="utf-8")) == stored
+
+
+def _valid_synthetic_batch_metadata() -> dict[str, object]:
+    return {
+        "timestamp_utc": "2030-01-01T00:00:00+00:00",
+        "alphabet": "AB",
+        "token_length": 2,
+        "batch_size": 2,
+        "generation_method": "Python secrets.choice (system CSPRNG)",
+        "token_prefix": "TL-SYNTH-",
+        "classification": "SYNTHETIC - NOT A REDEMPTION CODE",
+    }
+
+
+@pytest.mark.parametrize(
+    ("timestamp", "expected"),
+    [
+        ("2030-01-01T00:00:00+00:00", "2030-01-01T00:00:00+00:00"),
+        ("2030-01-01T00:00:00Z", "2030-01-01T00:00:00+00:00"),
+    ],
+)
+def test_synthetic_batch_export_normalizes_valid_utc_timestamp(
+    tmp_path, timestamp: str, expected: str
+) -> None:
+    metadata = _valid_synthetic_batch_metadata()
+    metadata["timestamp_utc"] = timestamp
+
+    _, json_path = export_synthetic_token_batch(
+        ("TL-SYNTH-AA", "TL-SYNTH-BB"),
+        metadata,
+        tmp_path / "utc-run",
+    )
+
+    assert json.loads(json_path.read_text(encoding="utf-8"))["metadata"][
+        "timestamp_utc"
+    ] == expected
+
+
+@pytest.mark.parametrize(
+    "timestamp",
+    ["", "not-a-timestamp", "2030-01-01T00:00:00", "2030-01-01T00:00:00+02:00"],
+)
+def test_synthetic_batch_export_rejects_invalid_utc_timestamps(
+    tmp_path, timestamp: str
+) -> None:
+    metadata = _valid_synthetic_batch_metadata()
+    metadata["timestamp_utc"] = timestamp
+
+    with pytest.raises(ValueError, match="timestamp_utc"):
+        export_synthetic_token_batch(
+            ("TL-SYNTH-AA", "TL-SYNTH-BB"),
+            metadata,
+            tmp_path / "invalid-time",
+        )
+
+    assert not (tmp_path / "invalid-time").exists()
+
+
+@pytest.mark.parametrize(
+    ("failed_filename", "message"),
+    [
+        ("synthetic_tokens.csv", "injected CSV write failure"),
+        ("synthetic_tokens.json", "injected JSON write failure"),
+    ],
+)
+def test_synthetic_batch_export_cleans_staging_after_write_failure(
+    monkeypatch,
+    tmp_path,
+    failed_filename: str,
+    message: str,
+) -> None:
+    tokens = ("TL-SYNTH-AA", "TL-SYNTH-BB")
+    destination = tmp_path / "reports" / "run-test"
+    original_open = Path.open
+
+    class FailingFile:
+        def __init__(self, file) -> None:
+            self.file = file
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc_value, traceback) -> None:
+            self.file.close()
+
+        def write(self, content: str) -> int:
+            self.file.write(content[:1])
+            raise OSError(message)
+
+    def failing_open(path, mode="r", *args, **kwargs):
+        if path.name == failed_filename and mode == "x":
+            return FailingFile(original_open(path, mode, *args, **kwargs))
+        return original_open(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", failing_open)
+
+    with pytest.raises(OSError, match=message):
+        export_synthetic_token_batch(
+            tokens,
+            _valid_synthetic_batch_metadata(),
+            destination,
+        )
+
+    assert not destination.exists()
+    assert list(destination.parent.iterdir()) == []
+
+
+def test_synthetic_batch_export_rejects_non_json_metadata_before_writing(
+    tmp_path,
+) -> None:
+    tokens = ("TL-SYNTH-AA", "TL-SYNTH-BB")
+    metadata = _valid_synthetic_batch_metadata()
+    metadata["unexpected"] = object()
+    destination = tmp_path / "reports" / "run-test"
+
+    with pytest.raises(TypeError):
+        export_synthetic_token_batch(tokens, metadata, destination)
+
+    assert not destination.parent.exists()
+
+
+def test_synthetic_batch_export_preserves_existing_run_on_collision(
+    tmp_path,
+) -> None:
+    tokens = ("TL-SYNTH-AA", "TL-SYNTH-BB")
+    destination = tmp_path / "reports" / "run-existing"
+    destination.mkdir(parents=True)
+    csv_path = destination / "synthetic_tokens.csv"
+    json_path = destination / "synthetic_tokens.json"
+    csv_path.write_text("historical csv\n", encoding="utf-8")
+    json_path.write_text("historical json\n", encoding="utf-8")
+
+    with pytest.raises(FileExistsError):
+        export_synthetic_token_batch(
+            tokens,
+            _valid_synthetic_batch_metadata(),
+            destination,
+        )
+
+    assert csv_path.read_text(encoding="utf-8") == "historical csv\n"
+    assert json_path.read_text(encoding="utf-8") == "historical json\n"
+    assert list(destination.parent.iterdir()) == [destination]
+
+
+@pytest.mark.parametrize(
+    ("tokens", "metadata", "message"),
+    [
+        ((), {}, "must not be empty"),
+        (("TL-SYNTH-AA", "TL-SYNTH-AA"), {}, "must be unique"),
+        (("EXTERNAL-LIKE",), {}, "TL-SYNTH"),
+        (
+            ("TL-SYNTH-AA",),
+            {"batch_size": 2},
+            "missing generation metadata",
+        ),
+    ],
+)
+def test_synthetic_batch_export_rejects_invalid_input(
+    tmp_path,
+    tokens: tuple[str, ...],
+    metadata: dict[str, object],
+    message: str,
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        export_synthetic_token_batch(tokens, metadata, tmp_path / "batch")
 
 
 def test_report_storage_uses_writable_platform_location_and_override(

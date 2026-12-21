@@ -7,13 +7,23 @@ project does not connect to external systems, guess codes, or submit tokens.
 
 ## Setup and run
 
-From this directory, install the declared dependencies:
+From the TokenLab project directory, create and activate a virtual environment,
+then install the project and its runtime dependencies:
 
 ```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 ```
 
-From the workspace parent directory, launch the menu:
+To install the development/test dependency set instead:
+
+```powershell
+python -m pip install -e ".[test]"
+```
+
+From the workspace parent directory (the directory containing `TokenLab`),
+launch the menu:
 
 ```powershell
 python -m TokenLab.main
@@ -24,6 +34,12 @@ Run tests from the workspace parent directory:
 ```powershell
 python -m pytest -q TokenLab\tests
 ```
+
+The interactive menu provides statistical analysis, cryptographic
+demonstrations, report export, offline redemption simulation, and the
+Synthetic Batch Generator. The statistical report includes character and
+positional frequencies, entropy, digit/letter distribution, repeated bigrams,
+and an optional Monte Carlo comparison.
 
 ## Dataset and Monte Carlo inputs
 
@@ -87,3 +103,31 @@ generating secret tokens. UUIDv4 is random, but this demonstration alone is not
 a complete production token design. HMAC keys in the CLI example are generated
 ephemerally and are never hardcoded. All cryptographic examples are offline
 demonstrations rather than production recommendations.
+
+## Offline redemption simulator
+
+Menu option 4 creates an in-memory fictional database and a token marked with
+the `TL-SIM-SYNTH-` prefix. It demonstrates expiry checks, atomic single-use
+redemption, replay handling, and per-client rate limiting. The database is not
+persistent and the simulator does not connect to any external service or
+submit tokens.
+
+## Synthetic batch generator
+
+The menu's **Synthetic Batch Generator** creates five fictional values using
+Python's `secrets` module and exports CSV and JSON files under the configured
+report directory's `synthetic-token-batches/` folder. Each value is prefixed
+with `TL-SYNTH-` and clearly labelled synthetic; the marker is not included in
+the configured random payload length. Existing batch report directories are
+never overwritten. A batch is limited to 10,000 tokens to bound memory use and
+collision-retry work. These generated values are for offline testing only and
+are not valid or predicted third-party redemption codes.
+
+## Security scope
+
+TokenLab is an educational research toolkit, not a production token service or
+security certification. Statistical output cannot prove that a generator is
+secure or insecure. Demonstration token sizes and cryptographic examples are
+not production policy; real systems require threat-model-specific choices and
+operational controls. All included records and simulator behavior are local
+and fictional.
